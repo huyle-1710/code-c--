@@ -1,6 +1,6 @@
 #include <stdio.h>
 #include <stdlib.h>
-
+#include <limits.h>
 #define N 11
 
 char *name[N] = {
@@ -198,10 +198,59 @@ void freeGraph() {
     }
 }
 
-// ========================================
-// HAM MAIN
-// ========================================
+// In duong di tu nguon den v bang cach lan nguoc cac dinh truoc.
+void printPath(int v, int parent[]) {
+    if (parent[v] != -1) {
+        printPath(parent[v], parent);
+        printf(" -> ");
+    }
+    printf("%s", name[v]);
+}
 
+// Dijkstra tren ma tran ke. Gia tri 0 nghia la khong co canh.
+void Dijkstra(int start) {
+    int dist[N], parent[N], visited[N] = {0};
+
+    for (int i = 0; i < N; i++) {
+        dist[i] = INT_MAX;
+        parent[i] = -1;
+    }
+    dist[start] = 0;
+
+    for (int i = 0; i < N; i++) {
+        // Chon dinh chua xet co khoang cach nho nhat.
+        int u = -1;
+        for (int v = 0; v < N; v++) {
+            if (!visited[v] && (u == -1 || dist[v] < dist[u]))
+                u = v;
+        }
+        if (u == -1 || dist[u] == INT_MAX) break;
+        visited[u] = 1;
+
+        // Neu di qua u ngan hon, cap nhat ca khoang cach va dinh truoc.
+        for (int v = 0; v < N; v++) {
+            if (!visited[v] && a[u][v] > 0 &&
+                dist[u] + a[u][v] < dist[v]) {
+                dist[v] = dist[u] + a[u][v];
+                parent[v] = u;
+            }
+        }
+    }
+
+    printf("\nDijkstra tu %s (trong so moi canh bang 1)\n", name[start]);
+    for (int v = 0; v < N; v++) {
+        if (v == start) continue;
+        if (dist[v] == INT_MAX) {
+            printf("%s: khong co duong di\n", name[v]);
+        } else {
+            printf("%s (%d canh): ", name[v], dist[v]);
+            printPath(v, parent);
+            printf("\n");
+        }
+    }
+}
+
+// HAM MAIN
 int main() {
     // Cach 1
     initGraph1();
@@ -221,6 +270,8 @@ int main() {
     printf("\nBFS bang danh sach ke:\n");
     BFS2(0);
 
+    Dijkstra(0);
+    
     freeGraph();
 
     return 0;
