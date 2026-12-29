@@ -1,0 +1,105 @@
+name: Publish C++ practice
+on:
+  workflow_dispatch:
+  schedule:
+    # UTC 00:00–17:59 = 07:00–00:59 in Vietnam
+    - cron: '3,18,33,48 0-17 * * *'
+concurrency:
+  group: cpp-practice-main
+  cancel-in-progress: false
+permissions: {}
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 23
+    permissions:
+      contents: write
+    outputs:
+      done: ${{ steps.next.outputs.done }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - id: next
+        name: Publish one reviewed solution
+        shell: python
+        run: |
+          import datetime, hashlib, json, os, pathlib, re, subprocess, time
+          def git(*args):
+              return subprocess.check_output(['git', *args], text=True)
+          def open_now():
+              now = datetime.datetime.now(datetime.timezone.utc)
+              return now.hour < 17 or (now.hour == 17 and now.minute < 59)
+          def finish():
+              with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
+                  print('done=true', file=f)
+              raise SystemExit
+          if not open_now():
+              raise SystemExit
+          ref = 'origin/practice-queue'
+          if ref not in git('branch', '-r').split():
+              raise SystemExit('Missing practice-queue')
+          def read(path):
+              return git('show', ref + ':' + path)
+          plan = json.loads(read('practice/plan.json'))
+          assert len(plan) == 200 and len(set(plan)) == 200
+          root = pathlib.Path('500 bai code thieu nhi')
+          for index, key in enumerate(plan, 1):
+              assert re.fullmatch(r'(Array|Binary Tree|String|Linked List|Matrix)/[1-9][0-9]{0,2}', key)
+              topic, num = key.split('/')
+              dest = root / ('' if topic == 'Array' else topic) / ('bai' + num)
+              assert dest.resolve() == dest.absolute()
+              cpp = dest / ('b' + num + '.cpp')
+              md = dest / 'ReadME.md'
+              if not cpp.exists():
+                  break
+              previous = cpp
+          else:
+              finish()
+          assert index > 1 and not dest.exists()
+          source = f'practice/{index:03d}'
+          if not git('ls-tree', '-r', '--name-only', ref, '--', source):
+              print('Waiting for', index, key)
+              raise SystemExit
+          level = read(source + '/level.txt').strip()
+          base = {'easy': 30, 'medium': 40, 'hard': 50}[level]
+          sha, stamp = git('log', '-1', '--format=%H %ct', '--', str(previous)).split()
+          # Stable across retries for the same problem.
+          seed = hashlib.sha256((sha + key).encode()).digest()
+          due = int(stamp) + base * 60 + int.from_bytes(seed[:4], 'big') % 600
+          delay = due - time.time()
+          print(index, key, level, 'seconds until due', int(delay))
+          if delay > 1020:
+              raise SystemExit
+          code = read(source + '/solution.cpp')
+          notes = read(source + '/ReadME.md')
+          assert code.strip() and notes.strip()
+          time.sleep(max(0, delay))
+          if not open_now() or time.time() < due:
+              raise SystemExit
+          if git('ls-remote', 'origin', 'refs/heads/main').split()[0] != git('rev-parse', 'HEAD').strip():
+              raise SystemExit('main changed, retry next run')
+          dest.mkdir(parents=True)
+          cpp.write_text(code)
+          md.write_text(notes)
+          git('add', '--', str(cpp), str(md))
+          if not open_now():
+              raise SystemExit
+          git('-c', 'user.name=github-actions[bot]', '-c', 'user.email=41898282+github-actions[bot]@users.noreply.github.com',
+              'commit', '-m', f'{topic} {num}: {notes.splitlines()[0].lstrip("# ")[:100]}')
+          if open_now():
+              git('push', 'origin', 'HEAD:refs/heads/main')
+              if index == 200:
+                  finish()
+  stop:
+    needs: publish
+    if: needs.publish.outputs.done == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/practice.yml/disable"
